@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>🛡️ ЛОК | детектор ссылок и кода</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body {
+            background: #0c0c0c;
+            font-family: 'Courier New', monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+            transition: 0.3s;
+        }
+        .lok {
+            background: #0a0f1a;
+            border: 2px solid #00ff41;
+            border-radius: 28px;
+            padding: 32px;
+            width: 100%;
+            max-width: 700px;
+            text-align: center;
+        }
+        h1 { color: #00ff41; font-size: 3rem; }
+        .status { background: #000000aa; border-radius: 28px; padding: 12px; margin: 15px 0; color: #00ff41; }
+        input, textarea { width: 100%; padding: 12px; background: #000; border: 2px solid #00ff41; border-radius: 28px; color: #00ff41; font-size: 1rem; margin-bottom: 15px; }
+        button { background: #000; border: 2px solid #00ff41; color: #00ff41; padding: 12px 24px; border-radius: 28px; cursor: pointer; margin: 5px; }
+        .result { background: #000000aa; border-radius: 28px; padding: 20px; margin: 20px 0; color: #00ff41; text-align: left; max-height: 300px; overflow-y: auto; }
+        .danger-bg { background: #330000; border-color: #ff0000; }
+        .warning-bg { background: #332a00; border-color: #ffaa00; }
+        .safe-bg { background: #003300; border-color: #00ff41; }
+        .code-preview { background: #0a0f1a; border-radius: 16px; padding: 12px; margin-top: 12px; font-size: 12px; white-space: pre-wrap; color: #88ff88; border: 1px solid #00ff41; max-height: 200px; overflow-y: auto; }
+    </style>
+</head>
+<body>
+<div class="lok" id="lokContainer">
+    <h1>🛡️ ЛОК</h1>
+    <div class="status" id="statusText">⚡ АКТИВЕН</div>
+    <input type="text" id="urlInput" placeholder="Вставь ссылку...">
+    <button id="checkLinkBtn">🔍 ПРОВЕРИТЬ ССЫЛКУ</button>
+    <textarea id="codeInput" rows="5" placeholder="Или вставь HTML код..."></textarea>
+    <button id="checkCodeBtn">📄 ПРОВЕРИТЬ КОД</button>
+    <div class="result" id="resultArea">💀 ЛОК готов.</div>
+</div>
+
+<script>
+    const container = document.getElementById('lokContainer');
+    const statusDiv = document.getElementById('statusText');
+    const resultDiv = document.getElementById('resultArea');
+    const urlInput = document.getElementById('urlInput');
+    const codeInput = document.getElementById('codeInput');
+    let synth = window.speechSynthesis;
+
+    function speak(text) {
+        let utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'ru-RU';
+        utterance.rate = 0.8;
+        utterance.pitch = 0.6;
+        synth.cancel();
+        synth.speak(utterance);
+    }
+
+    const safeDomains = ['google.com', 'yandex.ru', 'youtube.com', 'github.com', 'microsoft.com', 'apple.com'];
+    const dangerKeywords = ['.exe', '.apk', 'bit.ly', 'clck.ru', 'tinyurl', 'free-robux', 'hack', 'cheat', 'generator', 'vzlom', 'malware'];
+    const warningKeywords = ['login', 'verify', 'account', 'secure', 'confirm', 'pay', 'password'];
+
+    function getDomain(url) {
+        try {
+            let hostname = new URL(url).hostname;
+            return hostname.replace('www.', '');
+        } catch {
+            return '';
+        }
+    }
+
+    function analyzeText(text, sourceName = 'контент') {
+        let lower = text.toLowerCase();
+        let foundDanger = [];
+        let foundWarning = [];
+
+        for (let d of dangerKeywords) {
+            if (lower.includes(d)) foundDanger.push(d);
+        }
+        for (let w of warningKeywords) {
+            if (lower.includes(w)) foundWarning.push(w);
+        }
+
+        if (foundDanger.length > 0) {
+            return { level: 'danger', msg: `🔴 ОПАСНО! Найдены слова: ${foundDanger.join(', ')}` };
+        }
+        if (foundWarning.length > 0) {
+            return { level: 'warning', msg: `🟡 ПОДОЗРИТЕЛЬНО. Найдены слова: ${foundWarning.join(', ')}` };
+        }
+        return { level: 'safe', msg: '🟢 БЕЗОПАСНО. Подозрительных слов не найдено.' };
+    }
+
+    async function fetchAndAnalyze(url) {
+        try {
+            const proxy = `https://corsproxy.io/?${encodeURIComponent(url)}`;
+            const response = await fetch(proxy);
+            const html = await response.text();
+            return analyzeText(html, 'код страницы');
+        } catch {
+            return { level: 'warning', msg: '⚠️ Не удалось загрузить страницу. Возможно, сайт защищён.' };
+        }
+    }
+
+    async function checkUrl() {
+        let url = urlInput.value.trim();
+        if (!url) {
+            resultDiv.innerHTML = "❌ Введи ссылку.";
+            speak("Введи ссылку.");
+            return;
+        }
+        if (!url.startsWith('http')) url = 'https://' + url;
+        
+        let domain = getDomain(url);
+        for (let safe of safeDomains) {
+            if (domain.includes(safe)) {
+                container.className = 'lok safe-bg';
+                statusDiv.innerText = '🟢 БЕЗОПАСНО';
+                resultDiv.innerHTML = '🟢 Безопасный сайт из белого списка.';
+                speak("Сайт безопасен.");
+                return;
+            }
+        }
+
+        resultDiv.innerHTML = "⏳ Загружаю страницу и анализирую код...";
+        let result = await fetchAndAnalyze(url);
+        
+        if (result.level === 'danger') {
+            container.className = 'lok danger-bg';
+            statusDiv.innerText = '🔴 ОПАСНО!';
+        } else if (result.level === 'warning') {
+            container.className = 'lok warning-bg';
+            statusDiv.innerText = '🟡 ПОДОЗРИТЕЛЬНО';
+        } else {
+            container.className = 'lok safe-bg';
+            statusDiv.innerText = '🟢 БЕЗОПАСНО';
+        }
+        resultDiv.innerHTML = result.msg;
+        speak(result.msg);
+    }
+
+    function checkCode() {
+        let code = codeInput.value.trim();
+        if (!code) {
+            resultDiv.innerHTML = "❌ Вставь код.";
+            speak("Вставь код.");
+            return;
+        }
+        let result = analyzeText(code, 'код');
+        if (result.level === 'danger') {
+            container.className = 'lok danger-bg';
+            statusDiv.innerText = '🔴 ОПАСНО!';
+        } else if (result.level === 'warning') {
+            container.className = 'lok warning-bg';
+            statusDiv.innerText = '🟡 ПОДОЗРИТЕЛЬНО';
+        } else {
+            container.className = 'lok safe-bg';
+            statusDiv.innerText = '🟢 БЕЗОПАСНО';
+        }
+        resultDiv.innerHTML = result.msg;
+        speak(result.msg);
+    }
+
+    document.getElementById('checkLinkBtn').onclick = checkUrl;
+    document.getElementById('checkCodeBtn').onclick = checkCode;
+</script>
+</body>
+</html>
